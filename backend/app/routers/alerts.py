@@ -7,13 +7,18 @@ from datetime import datetime
 
 from .. import database
 from ..models import Alert, User, Log
-from ..schemas import AlertCreate, AlertResponse, AlertStatusUpdate, AlertSummaryResponse, AlertRuleCreate
+from ..schemas import AlertCreate, AlertResponse, AlertListResponse, AlertStatusUpdate, AlertSummaryResponse
+from .auth import get_current_user, require_roles
 
 router = APIRouter()
 
 
 @router.post("/", response_model=AlertResponse, status_code=status.HTTP_201_CREATED)
-async def create_alert(alert: AlertCreate, db: AsyncSession = Depends(database.get_db)):
+async def create_alert(
+    alert: AlertCreate,
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(require_roles("admin", "analyst")),
+):
     db_alert = Alert(
         title=alert.title,
         description=alert.description,
@@ -40,14 +45,15 @@ async def create_alert(alert: AlertCreate, db: AsyncSession = Depends(database.g
     )
 
 
-@router.get("/", response_model=List[AlertResponse])
+@router.get("/", response_model=AlertListResponse)
 async def get_alerts(
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=100),
     severity: Optional[str] = None,
     status: Optional[str] = None,
     source_ip: Optional[str] = None,
-    db: AsyncSession = Depends(database.get_db)
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(get_current_user),
 ):
     query = select(Alert)
     count_query = select(func.count(Alert.id))
@@ -95,13 +101,19 @@ async def get_alerts(
             username=username
         ))
 
-    return response_alerts
+    return AlertListResponse(
+        alerts=response_alerts,
+        total=total or 0,
+        page=page,
+        per_page=per_page,
+    )
 
 
 @router.get("/summary", response_model=AlertSummaryResponse)
 async def get_alert_summary(
     severity: Optional[str] = None,
-    db: AsyncSession = Depends(database.get_db)
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(get_current_user),
 ):
     # Count by status
     open_count_query = select(func.count(Alert.id)).where(Alert.status == "open")
@@ -130,7 +142,11 @@ async def get_alert_summary(
 
 
 @router.get("/{alert_id}", response_model=AlertResponse)
-async def get_alert(alert_id: int, db: AsyncSession = Depends(database.get_db)):
+async def get_alert(
+    alert_id: int,
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(get_current_user),
+):
     query = select(Alert).where(Alert.id == alert_id)
     result = await db.execute(query)
     alert = result.scalars().first()
@@ -164,7 +180,8 @@ async def get_alert(alert_id: int, db: AsyncSession = Depends(database.get_db)):
 async def update_alert_status(
     alert_id: int,
     status_update: AlertStatusUpdate,
-    db: AsyncSession = Depends(database.get_db)
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(require_roles("admin", "analyst")),
 ):
     query = select(Alert).where(Alert.id == alert_id)
     result = await db.execute(query)

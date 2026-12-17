@@ -10,12 +10,17 @@ from ..models import Log, User
 from ..schemas import LogCreate, LogResponse, LogListResponse, ThreatDetectionResult
 from ..services.log_ingestion import build_log_record, normalize_severity
 from ..services.threat_detector import analyze_log, detect_threats_for_log
+from .auth import get_current_user, require_roles
 
 router = APIRouter()
 
 
 @router.post("/", response_model=LogResponse, status_code=status.HTTP_201_CREATED)
-async def create_log(log: LogCreate, db: AsyncSession = Depends(database.get_db)):
+async def create_log(
+    log: LogCreate,
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(require_roles("admin", "analyst")),
+):
     timestamp = log.timestamp or datetime.utcnow()
     severity = normalize_severity(log.severity or "info")
 
@@ -73,7 +78,8 @@ async def get_logs(
     protocol: Optional[str] = None,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
-    db: AsyncSession = Depends(database.get_db)
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(get_current_user),
 ):
     query = select(Log)
     count_query = select(func.count(Log.id))
@@ -134,7 +140,11 @@ async def get_logs(
 
 
 @router.get("/{log_id}", response_model=LogResponse)
-async def get_log(log_id: int, db: AsyncSession = Depends(database.get_db)):
+async def get_log(
+    log_id: int,
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(get_current_user),
+):
     query = select(Log).where(Log.id == log_id)
     result = await db.execute(query)
     log = result.scalars().first()
@@ -159,7 +169,7 @@ async def get_log(log_id: int, db: AsyncSession = Depends(database.get_db)):
 
 
 @router.get("/threats/sample", response_model=List[ThreatDetectionResult])
-async def sample_threat_detection():
+async def sample_threat_detection(current_user: User = Depends(get_current_user)):
     """Endpoint to demonstrate threat detection."""
     sample_logs = [
         {

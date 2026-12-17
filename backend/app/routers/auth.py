@@ -7,7 +7,7 @@ import bcrypt
 import jwt
 from typing import Optional
 from .. import database
-from ..schemas import UserCreate, UserResponse, Token
+from ..schemas import UserCreate, UserResponse, Token, RefreshTokenRequest
 from ..config import settings
 
 router = APIRouter()
@@ -22,7 +22,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=settings.jwt_access_token_expires_minutes)
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "type": "access"})
     encoded_jwt = jwt.encode(to_encode, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
     return encoded_jwt
 
@@ -30,7 +30,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 def create_refresh_token(data: dict) -> str:
     to_encode = data.copy()
     expire = datetime.now(timezone.utc) + timedelta(days=settings.jwt_refresh_token_expires_days)
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "type": "refresh"})
     encoded_jwt = jwt.encode(to_encode, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
     return encoded_jwt
 
@@ -56,23 +56,35 @@ async def get_current_user(token: str = Depends(oauth2_scheme), db: AsyncSession
 
     try:
         payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
-        username: str = payload.get("sub")
-        role: str = payload.get("role")
+        username: Optional[str] = payload.get("sub")
+        token_type: Optional[str] = payload.get("type")
 
-        if username is None:
+        if username is None or token_type != "access":
             raise credentials_exception
 
         query = select(User).where(User.username == username)
         result = await db.execute(query)
         user = result.scalars().first()
 
-        if user is None:
+        if user is None or not user.is_active:
             raise credentials_exception
 
         return user
 
-    except (jwt.PyJWTError, Exception):
+    except jwt.PyJWTError:
         raise credentials_exception
+
+
+def require_roles(*allowed_roles: str):
+    """Dependency enforcing that the authenticated user has one of the allowed roles."""
+    async def role_checker(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions",
+            )
+        return current_user
+    return role_checker
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -88,13 +100,13 @@ async def register(user: UserCreate, db: AsyncSession = Depends(database.get_db)
             detail="Username or email already registered"
         )
 
-    # Create new user with hashed password
+    # Create new user with hashed password; never trust client-supplied roles on public registration
     hashed_password = hash_password(user.password)
     db_user = User(
         username=user.username,
-        email=user.email,
+        email=str(user.email),
         password_hash=hashed_password,
-        role=user.role or "viewer"
+        role="viewer"
     )
 
     db.add(db_user)
@@ -180,23 +192,31 @@ async def login(
 
 
 @router.post("/refresh")
-async def refresh_token(refresh_token: str):
+async def refresh_token(payload_req: RefreshTokenRequest, db: AsyncSession = Depends(database.get_db)):
     try:
-        payload = jwt.decode(refresh_token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
-        username: str = payload.get("sub")
-        role: str = payload.get("role")
+        payload = jwt.decode(
+            payload_req.refresh_token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+        username: Optional[str] = payload.get("sub")
+        token_type: Optional[str] = payload.get("type")
 
-        if username is None:
+        if username is None or token_type != "refresh":
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
-        # Create new access token
+        result = await db.execute(select(User).where(User.username == username))
+        user = result.scalars().first()
+        if not user or not user.is_active:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+
         access_token = create_access_token(
-            data={"sub": username, "role": role}
+            data={"sub": user.username, "role": user.role}
         )
 
         return {"access_token": access_token, "token_type": "bearer"}
 
-    except (jwt.PyJWTError, Exception):
+    except jwt.PyJWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
 

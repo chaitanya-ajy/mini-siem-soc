@@ -7,13 +7,18 @@ from typing import Optional, List
 
 from .. import database
 from ..models import Incident, User, Log
-from ..schemas import IncidentCreate, IncidentResponse, IncidentStatusUpdate
+from ..schemas import IncidentCreate, IncidentResponse, IncidentListResponse, IncidentStatusUpdate
+from .auth import get_current_user, require_roles
 
 router = APIRouter()
 
 
 @router.post("/", response_model=IncidentResponse, status_code=status.HTTP_201_CREATED)
-async def create_incident(incident: IncidentCreate, db: AsyncSession = Depends(database.get_db)):
+async def create_incident(
+    incident: IncidentCreate,
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(require_roles("admin", "analyst")),
+):
     db_incident = Incident(
         title=incident.title,
         description=incident.description,
@@ -38,13 +43,14 @@ async def create_incident(incident: IncidentCreate, db: AsyncSession = Depends(d
     )
 
 
-@router.get("/", response_model=List[IncidentResponse])
+@router.get("/", response_model=IncidentListResponse)
 async def get_incidents(
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=100),
     severity: Optional[str] = None,
     status: Optional[str] = None,
-    db: AsyncSession = Depends(database.get_db)
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(get_current_user),
 ):
     query = select(Incident)
     count_query = select(func.count(Incident.id))
@@ -87,11 +93,20 @@ async def get_incidents(
             username=username
         ))
 
-    return response_incidents
+    return IncidentListResponse(
+        incidents=response_incidents,
+        total=total or 0,
+        page=page,
+        per_page=per_page,
+    )
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)
-async def get_incident(incident_id: int, db: AsyncSession = Depends(database.get_db)):
+async def get_incident(
+    incident_id: int,
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(get_current_user),
+):
     query = select(Incident).where(Incident.id == incident_id)
     result = await db.execute(query)
     incident = result.scalars().first()
@@ -124,7 +139,8 @@ async def get_incident(incident_id: int, db: AsyncSession = Depends(database.get
 async def update_incident_status(
     incident_id: int,
     status_update: IncidentStatusUpdate,
-    db: AsyncSession = Depends(database.get_db)
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(require_roles("admin", "analyst")),
 ):
     query = select(Incident).where(Incident.id == incident_id)
     result = await db.execute(query)

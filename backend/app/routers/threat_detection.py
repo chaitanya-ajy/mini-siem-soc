@@ -1,25 +1,33 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 from .. import database
-from ..models import AlertRule
-from ..schemas import AlertRuleCreate, AlertRuleResponse, ThreatDetectionResult
+from ..models import AlertRule, User
+from ..schemas import AlertRuleCreate, AlertRuleResponse, AlertRuleToggle, ThreatDetectionResult
 from ..services.threat_detector import analyze_log, detect_threats_for_log
+from .auth import get_current_user, require_roles
 
 router = APIRouter()
 
 
 @router.get("/rules", response_model=List[AlertRuleResponse])
-async def get_detection_rules(db: AsyncSession = Depends(database.get_db)):
+async def get_detection_rules(
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(get_current_user),
+):
     result = await db.execute(select(AlertRule).order_by(AlertRule.created_at.desc()))
     rules = result.scalars().all()
     return rules
 
 
 @router.post("/rules", response_model=AlertRuleResponse, status_code=status.HTTP_201_CREATED)
-async def create_detection_rule(rule: AlertRuleCreate, db: AsyncSession = Depends(database.get_db)):
+async def create_detection_rule(
+    rule: AlertRuleCreate,
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(require_roles("admin")),
+):
     db_rule = AlertRule(**rule.model_dump())
     db.add(db_rule)
     await db.commit()
@@ -27,8 +35,40 @@ async def create_detection_rule(rule: AlertRuleCreate, db: AsyncSession = Depend
     return db_rule
 
 
+@router.delete("/rules", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_detection_rule(
+    rule_id: int = Query(...),
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(require_roles("admin")),
+):
+    result = await db.execute(select(AlertRule).where(AlertRule.id == rule_id))
+    rule = result.scalars().first()
+    if not rule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
+    await db.delete(rule)
+    await db.commit()
+    return None
+
+
+@router.post("/rules/{rule_id}/toggle", response_model=AlertRuleResponse)
+async def toggle_detection_rule(
+    rule_id: int,
+    payload: Optional[AlertRuleToggle] = None,
+    db: AsyncSession = Depends(database.get_db),
+    current_user: User = Depends(require_roles("admin")),
+):
+    result = await db.execute(select(AlertRule).where(AlertRule.id == rule_id))
+    rule = result.scalars().first()
+    if not rule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
+    rule.enabled = payload.enabled if payload and payload.enabled is not None else not rule.enabled
+    await db.commit()
+    await db.refresh(rule)
+    return rule
+
+
 @router.get("/sample")
-async def get_sample_threats():
+async def get_sample_threats(current_user: User = Depends(get_current_user)):
     """Returns sample threat detection for demonstration."""
     sample_logs = [
         {

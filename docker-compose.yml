@@ -27,9 +27,11 @@ services:
       mysql:
         condition: service_healthy
     environment:
-      DATABASE_URL: mysql+pymysql://siem:siem_password@mysql:3306/siemdb
-      JWT_SECRET: change-me-in-production
-      CORS_ORIGINS: http://localhost:5173
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEBUG: ${DEBUG:-false}
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER:-siem}:${MYSQL_PASSWORD:-siem_password}@mysql:3306/${MYSQL_DATABASE:-siemdb}
+      JWT_SECRET: ${JWT_SECRET:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
     ports:
       - "8000:8000"
     volumes:

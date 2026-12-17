@@ -1,0 +1,13 @@
+backend/
+docker-compose.yml
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+Dockerfile
+README.md

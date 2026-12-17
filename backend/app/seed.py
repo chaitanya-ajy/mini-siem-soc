@@ -1,25 +1,31 @@
+import os
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.future import select
+from .config import settings
 from .database import AsyncSessionLocal
 from .models import User, AlertRule, Log, Alert, Incident
 from .routers.auth import hash_password
 
 async def seed_default_data():
     async with AsyncSessionLocal() as session:
-        # 1. Seed Admin User
+        # 1. Seed Admin User (skip insecure fallback password in production)
         user_res = await session.execute(select(User).where(User.username == "admin"))
         admin_user = user_res.scalars().first()
         if not admin_user:
-            admin_user = User(
-                username="admin",
-                email="admin@siem.local",
-                password_hash=hash_password("admin123"),
-                role="admin",
-                is_active=True
-            )
-            session.add(admin_user)
-            await session.commit()
-            await session.refresh(admin_user)
+            initial_password = os.getenv("ADMIN_INITIAL_PASSWORD")
+            if not initial_password and settings.environment.lower() != "production":
+                initial_password = "admin123"
+            if initial_password:
+                admin_user = User(
+                    username="admin",
+                    email="admin@siem.local",
+                    password_hash=hash_password(initial_password),
+                    role="admin",
+                    is_active=True
+                )
+                session.add(admin_user)
+                await session.commit()
+                await session.refresh(admin_user)
 
         # 2. Seed Default Alert Rules
         rules_res = await session.execute(select(AlertRule))
@@ -146,7 +152,7 @@ async def seed_default_data():
                     severity="critical",
                     status="open",
                     source_log_id=sample_logs[0].id,
-                    assigned_to=admin_user.id
+                    assigned_to=admin_user.id if admin_user else None
                 ),
                 Alert(
                     title="SSH Brute Force Attack",
@@ -154,7 +160,7 @@ async def seed_default_data():
                     severity="high",
                     status="open",
                     source_log_id=sample_logs[1].id,
-                    assigned_to=admin_user.id
+                    assigned_to=admin_user.id if admin_user else None
                 ),
                 Alert(
                     title="Suspicious Reconnaissance / Port Scan",
@@ -162,7 +168,7 @@ async def seed_default_data():
                     severity="high",
                     status="acknowledged",
                     source_log_id=sample_logs[3].id,
-                    assigned_to=admin_user.id
+                    assigned_to=admin_user.id if admin_user else None
                 )
             ]
             for a in sample_alerts:
@@ -176,14 +182,14 @@ async def seed_default_data():
                     description="Automated exploit tools targeting SQL endpoints from untrusted subnet 198.51.100.0/24",
                     severity="critical",
                     status="investigating",
-                    assigned_to=admin_user.id
+                    assigned_to=admin_user.id if admin_user else None
                 ),
                 Incident(
                     title="External SSH Credential Stuffing Attack",
                     description="Distributed brute force against perimeter bastion host",
                     severity="high",
                     status="new",
-                    assigned_to=admin_user.id
+                    assigned_to=admin_user.id if admin_user else None
                 )
             ]
             for inc in sample_incidents:

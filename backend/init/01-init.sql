@@ -67,15 +67,8 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- Seed default admin user (password: admin123)
-INSERT INTO users (username, email, password_hash, role)
-VALUES (
-    'admin',
-    'admin@minisiem.local',
-    'admin123',
-    'admin'
-)
-ON DUPLICATE KEY UPDATE username = username;
+-- Default admin user is seeded on backend startup with bcrypt hashing via app/seed.py
+-- (set ADMIN_INITIAL_PASSWORD in environment before first boot).
 
 -- Seed default alert rules
 INSERT INTO alert_rules (name, condition_field, operator, value, severity)

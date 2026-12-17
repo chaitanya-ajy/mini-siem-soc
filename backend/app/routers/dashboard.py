@@ -6,10 +6,11 @@ from datetime import datetime, timedelta
 from typing import Optional, List
 
 from .. import database
-from ..models import Log, Alert, Incident
+from ..models import Log, Alert, Incident, User
 from ..schemas import DashboardSummaryResponse, DashboardLogsTrendResponse, DashboardAlertTrendResponse, DashboardTopIPResponse
+from .auth import get_current_user
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 @router.get("/summary", response_model=DashboardSummaryResponse)

@@ -66,14 +66,14 @@ class ThreatDetector:
     def __init__(self, db: AsyncSession, log_data: Dict[str, Any]):
         self.db = db
         self.log = log_data
-        self.original_log = log_data.get('raw_log', '').lower()
-        self.source_ip = log_data.get('source_ip', '')
-        self.dest_ip = log_data.get('dest_ip', '')
+        self.original_log = (log_data.get('raw_log') or '').lower()
+        self.source_ip = log_data.get('source_ip') or ''
+        self.dest_ip = log_data.get('dest_ip') or ''
         self.source_port = log_data.get('source_port')
         self.dest_port = log_data.get('dest_port')
-        self.protocol = log_data.get('protocol', '')
-        self.action = log_data.get('action', '')
-        self.severity = log_data.get('severity', 'info')
+        self.protocol = log_data.get('protocol') or ''
+        self.action = log_data.get('action') or ''
+        self.severity = log_data.get('severity') or 'info'
 
     def detect_brute_force(self) -> Optional[Dict[str, Any]]:
         """Detect potential brute force attacks."""
