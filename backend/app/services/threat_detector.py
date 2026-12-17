@@ -72,7 +72,7 @@ class ThreatDetector:
         self.source_port = log_data.get('source_port')
         self.dest_port = log_data.get('dest_port')
         self.protocol = log_data.get('protocol', '')
-        self.action = log_data.get('action', '')
+        self.action = log_data.get('action') or ''
         self.severity = log_data.get('severity', 'info')
 
     def detect_brute_force(self) -> Optional[Dict[str, Any]]:
@@ -180,10 +180,8 @@ def check_rule_trigger(rule_field: str, rule_operator: str, rule_value: str, log
     elif rule_operator == 'contains':
         return rule_val_lower in log_value
     elif rule_operator == 'regex':
-        try:
-            return bool(re.search(rule_value, log_value, re.IGNORECASE))
-        except re.error:
-            return False
+        # Arbitrary regex can cause catastrophic backtracking. Existing regex rules are inert.
+        return False
     elif rule_operator == 'greater_than':
         try:
             return float(log_value) > float(rule_val_lower)
@@ -201,7 +199,7 @@ async def check_custom_rules(db: AsyncSession, log_data: Dict[str, Any]) -> List
     """Check if log matches any custom alert rules from database."""
     from ..models import AlertRule
 
-    query = select(AlertRule).where(AlertRule.enabled == True)
+    query = select(AlertRule).where(AlertRule.enabled.is_(True)).order_by(AlertRule.id).limit(500)
     result = await db.execute(query)
     rules = result.scalars().all()
 

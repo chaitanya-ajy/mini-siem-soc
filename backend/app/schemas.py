@@ -1,7 +1,21 @@
 from datetime import datetime
-from typing import Optional, List, Any
-from pydantic import BaseModel, Field, EmailStr
+from typing import Optional, List, Literal
+from ipaddress import ip_address
+from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator, model_validator
 
+
+class StrictInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False, hide_input_in_errors=True)
+
+Role = Literal["admin", "analyst", "viewer"]
+Severity = Literal["low", "medium", "high", "critical"]
+
+def clean_text(value: str | None):
+    if value is None:
+        return value
+    if any(ord(c) < 32 and c not in "\n\r\t" for c in value) or "\x7f" in value:
+        raise ValueError("Invalid control characters")
+    return value.strip()
 
 # ============== User Schemas ==============
 class UserBase(BaseModel):
@@ -9,14 +23,16 @@ class UserBase(BaseModel):
     email: str = Field(..., max_length=120)
 
 
-class UserCreate(UserBase):
-    password: str = Field(..., min_length=8, max_length=128)
-    role: Optional[str] = "viewer"
+class UserCreate(StrictInput):
+    username: str = Field(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_.-]+$")
+    email: EmailStr = Field(max_length=120)
+    password: str = Field(min_length=12, max_length=128)
+    role: Role = "viewer"
 
 
-class UserLogin(BaseModel):
-    username: str
-    password: str
+class UserLogin(StrictInput):
+    username: str = Field(min_length=1, max_length=50, pattern=r"^[a-zA-Z0-9_.-]+$")
+    password: str = Field(min_length=1, max_length=128)
 
 
 class UserResponse(UserBase):
@@ -31,14 +47,8 @@ class UserResponse(UserBase):
 
 class Token(BaseModel):
     access_token: str
-    refresh_token: str
+    expires_in: int
     token_type: str = "bearer"
-
-
-class TokenPayload(BaseModel):
-    sub: Optional[int] = None
-    exp: Optional[int] = None
-    role: Optional[str] = None
 
 
 # ============== Log Schemas ==============
@@ -54,8 +64,32 @@ class LogBase(BaseModel):
     raw_log: str
 
 
-class LogCreate(LogBase):
-    pass
+class LogCreate(LogBase, StrictInput):
+    source_ip: Optional[str] = Field(None, max_length=45)
+    dest_ip: Optional[str] = Field(None, max_length=45)
+    source_port: Optional[int] = Field(None, ge=0, le=65535, strict=True)
+    dest_port: Optional[int] = Field(None, ge=0, le=65535, strict=True)
+    protocol: Optional[str] = Field(None, max_length=20)
+    action: Optional[str] = Field(None, max_length=100)
+    severity: Literal["info", "warning", "high", "critical"] = "info"
+    raw_log: str = Field(min_length=1, max_length=15000)
+
+    @field_validator("source_ip", "dest_ip")
+    @classmethod
+    def validate_ip(cls, value):
+        return str(ip_address(value)) if value is not None else None
+
+    @field_validator("protocol", "action")
+    @classmethod
+    def validate_text(cls, value):
+        return clean_text(value)
+
+    @field_validator("raw_log")
+    @classmethod
+    def raw_bytes(cls, value):
+        if len(value.encode("utf-8")) > 60000 or "\x00" in value:
+            raise ValueError("Invalid log content")
+        return value
 
 
 class LogResponse(LogBase):
@@ -83,8 +117,18 @@ class AlertBase(BaseModel):
     assigned_to: Optional[int] = None
 
 
-class AlertCreate(AlertBase):
-    pass
+class AlertCreate(AlertBase, StrictInput):
+    title: str = Field(min_length=1, max_length=255)
+    description: Optional[str] = Field(None, max_length=10000)
+    severity: Severity = "medium"
+    assigned_to: Optional[int] = Field(None, gt=0, le=2147483647, strict=True)
+    source_log_id: Optional[int] = Field(None, gt=0, le=2147483647, strict=True)
+
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def validate_text(cls, value):
+        return clean_text(value) if isinstance(value, str) else value
+
 
 
 class AlertResponse(AlertBase):
@@ -99,9 +143,9 @@ class AlertResponse(AlertBase):
         from_attributes = True
 
 
-class AlertStatusUpdate(BaseModel):
-    status: str  # open, acknowledged, resolved
-    assigned_to: Optional[int] = None
+class AlertStatusUpdate(StrictInput):
+    status: Literal["open", "acknowledged", "resolved"]
+    assigned_to: Optional[int] = Field(None, gt=0, le=2147483647, strict=True)
 
 
 class AlertSummaryResponse(BaseModel):
@@ -119,8 +163,17 @@ class IncidentBase(BaseModel):
     assigned_to: Optional[int] = None
 
 
-class IncidentCreate(IncidentBase):
-    pass
+class IncidentCreate(IncidentBase, StrictInput):
+    title: str = Field(min_length=1, max_length=255)
+    description: Optional[str] = Field(None, max_length=10000)
+    severity: Severity = "medium"
+    assigned_to: Optional[int] = Field(None, gt=0, le=2147483647, strict=True)
+
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def validate_text(cls, value):
+        return clean_text(value) if isinstance(value, str) else value
+
 
 
 class IncidentResponse(IncidentBase):
@@ -134,9 +187,9 @@ class IncidentResponse(IncidentBase):
         from_attributes = True
 
 
-class IncidentStatusUpdate(BaseModel):
-    status: str  # new, investigating, contained, resolved
-    assigned_to: Optional[int] = None
+class IncidentStatusUpdate(StrictInput):
+    status: Literal["new", "investigating", "contained", "resolved"]
+    assigned_to: Optional[int] = Field(None, gt=0, le=2147483647, strict=True)
 
 
 # ============== Threat Detection Schemas ==============
@@ -149,8 +202,30 @@ class AlertRuleBase(BaseModel):
     enabled: bool = True
 
 
-class AlertRuleCreate(AlertRuleBase):
-    pass
+class AlertRuleCreate(AlertRuleBase, StrictInput):
+    name: str = Field(min_length=1, max_length=220)
+    condition_field: Literal["source_ip", "dest_ip", "source_port", "dest_port", "action", "protocol", "severity", "raw_log"]
+    operator: Literal["equals", "contains", "greater_than", "less_than"]
+    value: str = Field(min_length=1, max_length=255)
+    severity: Severity = "medium"
+    enabled: bool = True
+
+    @field_validator("name", "value", mode="before")
+    @classmethod
+    def validate_text(cls, value):
+        return clean_text(value) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def numeric_rule(self):
+        if self.operator in {"greater_than", "less_than"}:
+            if self.condition_field not in {"source_port", "dest_port"}:
+                raise ValueError("Numeric operators require a port field")
+            if not self.value.isascii() or not self.value.isdecimal() or not 0 <= int(self.value) <= 65535:
+                raise ValueError("Invalid numeric rule value")
+        return self
+
+class RuleToggle(StrictInput):
+    enabled: bool = Field(strict=True)
 
 
 class AlertRuleResponse(AlertRuleBase):
@@ -200,3 +275,15 @@ class DashboardTopIPResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     timestamp: str
+
+class AlertListResponse(BaseModel):
+    alerts: List[AlertResponse]
+    total: int
+    page: int
+    per_page: int
+
+class IncidentListResponse(BaseModel):
+    incidents: List[IncidentResponse]
+    total: int
+    page: int
+    per_page: int

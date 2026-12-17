@@ -19,7 +19,7 @@ export default function DashboardPage() {
           api.get('/dashboard/summary'),
           api.get('/dashboard/logs/trend?days=7'),
           api.get('/dashboard/alerts/trend?days=7'),
-          api.get('/dashboard/top-ips?limit=5&days=7')
+          user.role === 'viewer' ? Promise.resolve({data: []}) : api.get('/dashboard/top-ips?limit=5&days=7')
         ])
         setSummary(res1.data)
         setLogsTrend(res2.data)
@@ -84,7 +84,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="chart-card full-width">
+      {user.role !== "viewer" && <div className="chart-card full-width">
         <h3>Top Source IPs</h3>
         <div className="ips-table">
           {topIps.map((ip, i) => (
@@ -95,7 +95,7 @@ export default function DashboardPage() {
             </div>
           ))}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

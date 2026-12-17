@@ -1,7 +1,6 @@
 import React from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext.jsx'
-import ProtectedRoute from './components/ProtectedRoute.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
 import LogsPage from './pages/LogsPage.jsx'
@@ -24,11 +23,11 @@ function Layout() {
         <main className="content">
           <Routes>
             <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/logs" element={<LogsPage />} />
-            <Route path="/alerts" element={<AlertsPage />} />
-            <Route path="/incidents" element={<IncidentsPage />} />
-            <Route path="/threats" element={<ThreatDetectionPage />} />
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/logs" element={user.role === "viewer" ? <Navigate to="/dashboard" replace /> : <LogsPage />} />
+            <Route path="/alerts" element={user.role === "viewer" ? <Navigate to="/dashboard" replace /> : <AlertsPage />} />
+            <Route path="/incidents" element={user.role === "viewer" ? <Navigate to="/dashboard" replace /> : <IncidentsPage />} />
+            <Route path="/threats" element={user.role === "viewer" ? <Navigate to="/dashboard" replace /> : <ThreatDetectionPage />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </main>
       </div>

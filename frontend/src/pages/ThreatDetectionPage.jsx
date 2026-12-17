@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import api from '../services/api'
+import { useAuth } from '../context/AuthContext.jsx'
 import '../styles.css'
 import './ThreatDetection.css'
 
 export default function ThreatDetectionPage() {
+  const { user } = useAuth()
+  const isAdmin = user.role === "admin"
   const [loading, setLoading] = useState(false)
   const [rules, setRules] = useState([])
   const [sampleResults, setSampleResults] = useState([])
@@ -15,7 +18,7 @@ export default function ThreatDetectionPage() {
     setLoading(true)
     setError(null)
     try {
-      const res = await api.get('/api/threat-detection/rules')
+      const res = await api.get('/threat-detection/rules')
       setRules(res.data)
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load rules')
@@ -28,7 +31,7 @@ export default function ThreatDetectionPage() {
 
   const runSample = async () => {
     try {
-      const res = await api.get('/api/threat-detection/sample')
+      const res = await api.get('/threat-detection/sample')
       setSampleResults(res.data.sample_threats || [])
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to run sample')
@@ -38,7 +41,7 @@ export default function ThreatDetectionPage() {
   const handleCreateRule = async (e) => {
     e.preventDefault()
     try {
-      await api.post('/api/threat-detection/rules', formData)
+      await api.post('/threat-detection/rules', formData)
       setShowCreate(false)
       setFormData({ name: '', condition_field: '', operator: 'contains', value: '', severity: 'medium', enabled: true })
       fetchRules()
@@ -49,7 +52,7 @@ export default function ThreatDetectionPage() {
 
   const handleDeleteRule = async (ruleId) => {
     try {
-      await api.delete(`/api/threat-detection/rules?rule_id=${ruleId}`)
+      await api.delete(`/threat-detection/rules/${ruleId}`)
       fetchRules()
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to delete rule')
@@ -58,7 +61,7 @@ export default function ThreatDetectionPage() {
 
   const toggleRule = async (rule) => {
     try {
-      await api.post(`/api/threat-detection/rules/${rule.id}/toggle`, { enabled: !rule.enabled })
+      await api.patch(`/threat-detection/rules/${rule.id}`, { enabled: !rule.enabled })
       fetchRules()
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to toggle rule')
@@ -72,7 +75,7 @@ export default function ThreatDetectionPage() {
     <div className="threats-page">
       <div className="page-header">
         <h1 className="page-heading">Threat Detection Rules</h1>
-        <button className="primary-btn" onClick={() => setShowCreate(true)}>+ New Rule</button>
+        {isAdmin && <button className="primary-btn" onClick={() => setShowCreate(true)}>+ New Rule</button>}
       </div>
 
       {error && <div className="error-banner">{error}</div>}
@@ -121,8 +124,8 @@ export default function ThreatDetectionPage() {
                 <td><span className="severity-badge" style={{ background: severityColors[rule.severity] }}>{rule.severity}</span></td>
                 <td>{rule.enabled ? 'Yes' : 'No'}</td>
                 <td>
-                  <button className="action-btn" onClick={() => toggleRule(rule)} style={{ marginRight: '.5rem' }}>{rule.enabled ? 'Disable' : 'Enable'}</button>
-                  <button className="action-btn" style={{ background: '#7f1d1d', borderColor: '#dc2626', color: '#fca5a5' }} onClick={() => handleDeleteRule(rule.id)}>Delete</button>
+                  {isAdmin && <button className="action-btn" onClick={() => toggleRule(rule)} style={{ marginRight: '.5rem' }}>{rule.enabled ? 'Disable' : 'Enable'}</button>}
+                  {isAdmin && <button className="action-btn" style={{ background: '#7f1d1d', borderColor: '#dc2626', color: '#fca5a5' }} onClick={() => handleDeleteRule(rule.id)}>Delete</button>}
                 </td>
               </tr>
             ))}
@@ -145,6 +148,8 @@ export default function ThreatDetectionPage() {
                   <option value="">Select field</option>
                   <option value="source_ip">Source IP</option>
                   <option value="dest_ip">Dest IP</option>
+                  <option value="source_port">Source Port</option>
+                  <option value="dest_port">Dest Port</option>
                   <option value="action">Action</option>
                   <option value="protocol">Protocol</option>
                   <option value="severity">Severity</option>
@@ -155,7 +160,6 @@ export default function ThreatDetectionPage() {
                 <select value={formData.operator} onChange={(e) => setFormData(f => ({ ...f, operator: e.target.value }))}>
                   <option value="equals">equals</option>
                   <option value="contains">contains</option>
-                  <option value="regex">regex</option>
                   <option value="greater_than">greater_than</option>
                   <option value="less_than">less_than</option>
                 </select>

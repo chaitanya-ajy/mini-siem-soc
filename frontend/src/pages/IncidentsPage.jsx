@@ -12,7 +12,7 @@ export default function IncidentsPage() {
   const [error, setError] = useState(null)
   const [showModal, setShowModal] = useState(false)
   const [editIncident, setEditIncident] = useState(null)
-  const [formData, setFormData] = useState({ title: '', description: '', severity: 'medium', status: 'new' })
+  const [formData, setFormData] = useState({ title: '', description: '', severity: 'medium' })
 
   const fetchIncidents = async () => {
     setLoading(true)
@@ -20,7 +20,7 @@ export default function IncidentsPage() {
     try {
       const params = new URLSearchParams({ page: data.page, per_page: data.per_page })
       Object.entries(filters).forEach(([k, v]) => { if (v) params.append(k, v) })
-      const res = await api.get(`/api/incidents/?${params.toString()}`)
+      const res = await api.get(`/incidents/?${params.toString()}`)
       setData(res.data)
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load incidents')
@@ -45,7 +45,7 @@ export default function IncidentsPage() {
 
   const openCreateModal = () => {
     setEditIncident(null)
-    setFormData({ title: '', description: '', severity: 'medium', status: 'new' })
+    setFormData({ title: '', description: '', severity: 'medium' })
     setShowModal(true)
   }
 
@@ -59,9 +59,9 @@ export default function IncidentsPage() {
     e.preventDefault()
     try {
       if (editIncident) {
-        await api.patch(`/api/incidents/${editIncident.id}/status`, { status: formData.status })
+        await api.patch(`/incidents/${editIncident.id}/status`, { status: formData.status })
       } else {
-        await api.post('/api/incidents', { title: formData.title, description: formData.description, severity: formData.severity, status: 'new' })
+        await api.post('/incidents/', { title: formData.title, description: formData.description, severity: formData.severity })
       }
       setShowModal(false)
       fetchIncidents()
@@ -72,7 +72,7 @@ export default function IncidentsPage() {
 
   const handleStatusChange = async (incidentId, newStatus) => {
     try {
-      await api.patch(`/api/incidents/${incidentId}/status`, { status: newStatus })
+      await api.patch(`/incidents/${incidentId}/status`, { status: newStatus })
       fetchIncidents()
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to update incident')

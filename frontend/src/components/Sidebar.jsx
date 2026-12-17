@@ -21,7 +21,7 @@ export default function Sidebar() {
         <span className="logo-text">Mini SIEM</span>
       </div>
       <nav className="sidebar-nav">
-        {items.map((item) => (
+        {items.filter(item => user.role !== "viewer" || item.to === "/dashboard").map((item) => (
           <Link key={item.to} to={item.to} className={location.pathname === item.to ? 'nav-item active' : 'nav-item'}>
             <span className="nav-icon">{item.icon}</span>
             <span className="nav-label">{item.label}</span>
@@ -36,7 +36,7 @@ export default function Sidebar() {
             <span className="user-role">{user?.role}</span>
           </div>
         </div>
-        <button className="logout-btn" onClick={logout}>Logout</button>
+        <button className="logout-btn" onClick={() => logout().catch(() => {})}>Logout</button>
       </div>
     </aside>
   )

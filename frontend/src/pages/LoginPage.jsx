@@ -39,7 +39,9 @@ export default function LoginPage() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
-              placeholder="admin"
+              placeholder="Username"
+              autoComplete="username"
+              maxLength={50}
             />
           </div>
           <div style={styles.field}>
@@ -51,13 +53,14 @@ export default function LoginPage() {
               onChange={(e) => setPassword(e.target.value)}
               required
               placeholder="••••••••"
+              autoComplete="current-password"
+              maxLength={128}
             />
           </div>
           <button type="submit" style={styles.button} disabled={loading}>
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
-        <p style={styles.hint}>Default admin: admin / admin123</p>
       </div>
     </div>
   )

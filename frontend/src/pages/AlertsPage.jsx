@@ -17,7 +17,7 @@ export default function AlertsPage() {
     try {
       const params = new URLSearchParams({ page: data.page, per_page: data.per_page })
       Object.entries(filters).forEach(([k, v]) => { if (v) params.append(k, v) })
-      const res = await api.get(`/api/alerts/?${params.toString()}`)
+      const res = await api.get(`/alerts/?${params.toString()}`)
       setData(res.data)
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load alerts')
@@ -36,7 +36,7 @@ export default function AlertsPage() {
 
   const handleStatusChange = async (alertId, newStatus) => {
     try {
-      await api.patch(`/api/alerts/${alertId}/status`, { status: newStatus })
+      await api.patch(`/alerts/${alertId}/status`, { status: newStatus })
       fetchAlerts()
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to update alert')
