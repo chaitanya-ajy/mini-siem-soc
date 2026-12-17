@@ -1,61 +1,54 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import logging
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from .config import settings
 from .database import engine
+from .models import Base, AuthSession, User
+from sqlalchemy import select
 from .routers import auth, logs, alerts, incidents, dashboard, threat_detection
+from .security import SecurityMiddleware
 
-# Create database tables on startup
-from .models import Base
-from .seed import seed_default_data
-import asyncio
-
-app = FastAPI(
-    title="Mini SIEM & SOC API",
-    description="A lightweight SIEM system with SOC monitoring capabilities",
-    version="1.0.0"
-)
-
-# Configure CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins.split(",") if settings.cors_origins else ["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Include routers
-app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
-app.include_router(logs.router, prefix="/api/logs", tags=["Logs"])
-app.include_router(alerts.router, prefix="/api/alerts", tags=["Alerts"])
-app.include_router(incidents.router, prefix="/api/incidents", tags=["Incidents"])
-app.include_router(dashboard.router, prefix="/api/dashboard", tags=["Dashboard"])
-app.include_router(threat_detection.router, prefix="/api/threat-detection", tags=["Threat Detection"])
-
-@app.on_event("startup")
-async def startup():
-    # Create database tables
+@asynccontextmanager
+async def lifespan(_):
+    # Adds the new session table without altering or deleting existing records.
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    # Seed initial data
-    await seed_default_data()
+        if settings.environment == "production":
+            # A production runtime account needs only data privileges.
+            await conn.execute(select(AuthSession.token_hash).limit(1))
+            await conn.execute(select(User.id).limit(1))
+        else:
+            await conn.run_sync(Base.metadata.create_all)
+    yield
+    await engine.dispose()
 
-@app.get("/")
-async def root():
-    return {
-        "message": "Mini SIEM & SOC Monitoring API",
-        "version": "1.0.0",
-        "docs": "/docs",
-        "health": "/api/health"
-    }
+api = FastAPI(title="Mini SIEM & SOC API", version="2.0.0", debug=False,
+              docs_url=None, redoc_url=None, openapi_url=None,
+              lifespan=lifespan, redirect_slashes=False)
 
-@app.get("/api/health")
+@api.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError):
+    # Pydantic errors may contain passwords or raw logs; never echo input.
+    return JSONResponse({"detail": "Invalid request data"}, status_code=422)
+
+@api.exception_handler(Exception)
+async def internal_error(request: Request, exc: Exception):
+    logging.getLogger("security.api").error("request_failed type=%s", type(exc).__name__)
+    return JSONResponse({"detail": "Internal server error"}, status_code=500)
+
+for router, prefix in [(auth,"auth"), (logs,"logs"), (alerts,"alerts"), (incidents,"incidents"),
+                       (dashboard,"dashboard"), (threat_detection,"threat-detection")]:
+    api.include_router(router.router, prefix=f"/api/{prefix}")
+
+@api.get("/api/health")
 async def health_check():
-    return {
-        "status": "healthy",
-        "timestamp": "2026-09-09T12:00:00Z"
-    }
+    return {"status": "healthy", "timestamp": datetime.now(timezone.utc).isoformat()}
 
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+app = SecurityMiddleware(CORSMiddleware(
+    api, allow_origins=settings.allowed_origins, allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"],
+    max_age=600,
+))

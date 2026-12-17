@@ -7,13 +7,19 @@ from typing import Optional, List
 
 from .. import database
 from ..models import Incident, User, Log
-from ..schemas import IncidentCreate, IncidentResponse, IncidentStatusUpdate
+from ..schemas import IncidentListResponse, IncidentCreate, IncidentResponse, IncidentStatusUpdate
 
-router = APIRouter()
+from .auth import all_users, soc_staff, admin_only
+
+router = APIRouter(dependencies=[Depends(soc_staff)])
 
 
 @router.post("/", response_model=IncidentResponse, status_code=status.HTTP_201_CREATED)
 async def create_incident(incident: IncidentCreate, db: AsyncSession = Depends(database.get_db)):
+    if incident.assigned_to is not None:
+        assignee = await db.get(User, incident.assigned_to)
+        if not assignee or not assignee.is_active or assignee.role not in ("admin", "analyst"):
+            raise HTTPException(422, "Invalid assignee")
     db_incident = Incident(
         title=incident.title,
         description=incident.description,
@@ -38,9 +44,9 @@ async def create_incident(incident: IncidentCreate, db: AsyncSession = Depends(d
     )
 
 
-@router.get("/", response_model=List[IncidentResponse])
+@router.get("/", response_model=IncidentListResponse)
 async def get_incidents(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     per_page: int = Query(50, ge=1, le=100),
     severity: Optional[str] = None,
     status: Optional[str] = None,
@@ -87,7 +93,7 @@ async def get_incidents(
             username=username
         ))
 
-    return response_incidents
+    return IncidentListResponse(incidents=response_incidents, total=total, page=page, per_page=per_page)
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)
@@ -140,6 +146,9 @@ async def update_incident_status(
         incident.resolved_at = None
 
     if status_update.assigned_to is not None:
+        assignee = await db.get(User, status_update.assigned_to)
+        if not assignee or not assignee.is_active or assignee.role not in ("admin", "analyst"):
+            raise HTTPException(422, "Invalid assignee")
         incident.assigned_to = status_update.assigned_to
 
     await db.commit()

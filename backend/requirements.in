@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+argon2-cffi
+pydantic[email]
+pydantic-settings
+SQLAlchemy
+aiomysql
+PyMySQL[rsa]
+aiosqlite
+greenlet

@@ -84,3 +84,10 @@ class AlertRule(Base):
     severity = Column(String(20), default="medium")  # low, medium, high, critical
     enabled = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+class AuthSession(Base):
+    """Only the SHA-256 digest of a high-entropy session token is stored."""
+    __tablename__ = "auth_sessions"
+    token_hash = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)

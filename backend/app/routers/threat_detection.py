@@ -8,17 +8,19 @@ from ..models import AlertRule
 from ..schemas import AlertRuleCreate, AlertRuleResponse, ThreatDetectionResult
 from ..services.threat_detector import analyze_log, detect_threats_for_log
 
-router = APIRouter()
+from .auth import all_users, soc_staff, admin_only
+
+router = APIRouter(dependencies=[Depends(soc_staff)])
 
 
 @router.get("/rules", response_model=List[AlertRuleResponse])
 async def get_detection_rules(db: AsyncSession = Depends(database.get_db)):
-    result = await db.execute(select(AlertRule).order_by(AlertRule.created_at.desc()))
+    result = await db.execute(select(AlertRule).order_by(AlertRule.created_at.desc()).limit(500))
     rules = result.scalars().all()
     return rules
 
 
-@router.post("/rules", response_model=AlertRuleResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/rules", dependencies=[Depends(admin_only)], response_model=AlertRuleResponse, status_code=status.HTTP_201_CREATED)
 async def create_detection_rule(rule: AlertRuleCreate, db: AsyncSession = Depends(database.get_db)):
     db_rule = AlertRule(**rule.model_dump())
     db.add(db_rule)
@@ -67,3 +69,26 @@ async def get_sample_threats():
             })
 
     return {"sample_threats": results}
+
+@router.delete("/rules/{rule_id}", status_code=204, dependencies=[Depends(admin_only)])
+async def delete_rule(rule_id: int, db: AsyncSession = Depends(database.get_db)):
+    rule = await db.get(AlertRule, rule_id)
+    if rule is None:
+        raise HTTPException(404, "Rule not found")
+    await db.delete(rule)
+    await db.commit()
+
+
+from ..schemas import RuleToggle
+
+@router.patch("/rules/{rule_id}", response_model=AlertRuleResponse, dependencies=[Depends(admin_only)])
+async def update_rule(rule_id: int, payload: RuleToggle, db: AsyncSession = Depends(database.get_db)):
+    rule = await db.get(AlertRule, rule_id)
+    if rule is None:
+        raise HTTPException(404, "Rule not found")
+    if payload.enabled and rule.operator == "regex":
+        raise HTTPException(422, "Legacy regex rules cannot be enabled")
+    rule.enabled = payload.enabled
+    await db.commit()
+    await db.refresh(rule)
+    return rule

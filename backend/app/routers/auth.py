@@ -1,217 +1,124 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Request
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
+import asyncio
+import hashlib
+import logging
+import re
+import secrets
 from datetime import datetime, timedelta, timezone
-import bcrypt
-import jwt
-from typing import Optional
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from .. import database
-from ..schemas import UserCreate, UserResponse, Token
 from ..config import settings
+from ..models import AuthSession, User
+from ..schemas import UserCreate, UserLogin, UserResponse, Token
 
 router = APIRouter()
+bearer = HTTPBearer(auto_error=False)
+hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
+dummy_hash = hasher.hash(secrets.token_urlsafe(32))
+hash_slots = asyncio.Semaphore(4)
+audit = logging.getLogger("security.auth")
+roles = {"admin", "analyst", "viewer"}
 
-# JWT utilities
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/login")
+def now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    to_encode = data.copy()
-    if expires_delta:
-        expire = datetime.now(timezone.utc) + expires_delta
-    else:
-        expire = datetime.now(timezone.utc) + timedelta(minutes=settings.jwt_access_token_expires_minutes)
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
-    return encoded_jwt
+async def hash_password(password: str) -> str:
+    async with hash_slots:
+        return await asyncio.to_thread(hasher.hash, password)
 
-
-def create_refresh_token(data: dict) -> str:
-    to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + timedelta(days=settings.jwt_refresh_token_expires_days)
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
-    return encoded_jwt
-
-
-def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-
-
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
-
-
-# Import models here to avoid circular import
-from ..models import User
-
-
-async def get_current_user(token: str = Depends(oauth2_scheme), db: AsyncSession = Depends(database.get_db)):
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
+def _verify(password, stored):
     try:
-        payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
-        username: str = payload.get("sub")
-        role: str = payload.get("role")
+        return hasher.verify(stored, password)
+    except (VerificationError, InvalidHashError):
+        return False
 
-        if username is None:
-            raise credentials_exception
+async def verify_password(password, stored):
+    async with hash_slots:
+        return await asyncio.to_thread(_verify, password, stored)
 
-        query = select(User).where(User.username == username)
-        result = await db.execute(query)
-        user = result.scalars().first()
+def unauthorized():
+    return HTTPException(401, "Invalid or expired credentials", headers={"WWW-Authenticate": "Bearer"})
 
-        if user is None:
-            raise credentials_exception
+async def session_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+                       db: AsyncSession = Depends(database.get_db)):
+    if not credentials or not re.fullmatch(r"[A-Za-z0-9_-]{43}", credentials.credentials):
+        raise unauthorized()
+    digest = token_hash(credentials.credentials)
+    result = await db.execute(
+        select(User, AuthSession).join(AuthSession, User.id == AuthSession.user_id)
+        .where(AuthSession.token_hash == digest, AuthSession.expires_at > now(), User.is_active.is_(True))
+    )
+    row = result.first()
+    if row is None or row[0].role not in roles:
+        raise unauthorized()
+    return row
 
+async def get_current_user(row=Depends(session_user)):
+    return row[0]
+
+def require_roles(*allowed):
+    async def guard(user: User = Depends(get_current_user)):
+        if user.role not in allowed:
+            raise HTTPException(403, "Insufficient permissions")
         return user
+    return guard
 
-    except (jwt.PyJWTError, Exception):
-        raise credentials_exception
-
+admin_only = require_roles("admin")
+soc_staff = require_roles("admin", "analyst")
+all_users = require_roles("admin", "analyst", "viewer")
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def register(user: UserCreate, db: AsyncSession = Depends(database.get_db)):
-    # Check if user already exists
-    query = select(User).where((User.username == user.username) | (User.email == user.email))
-    result = await db.execute(query)
-    existing_user = result.scalars().first()
-
-    if existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Username or email already registered"
-        )
-
-    # Create new user with hashed password
-    hashed_password = hash_password(user.password)
-    db_user = User(
-        username=user.username,
-        email=user.email,
-        password_hash=hashed_password,
-        role=user.role or "viewer"
-    )
-
-    db.add(db_user)
-    await db.commit()
-    await db.refresh(db_user)
-
-    return UserResponse(
-        id=db_user.id,
-        username=db_user.username,
-        email=db_user.email,
-        role=db_user.role,
-        is_active=db_user.is_active,
-        created_at=db_user.created_at
-    )
-
+async def register(user: UserCreate, admin: User = Depends(admin_only), db: AsyncSession = Depends(database.get_db)):
+    record = User(username=user.username, email=str(user.email), role=user.role,
+                  password_hash=await hash_password(user.password), is_active=True)
+    db.add(record)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "Account already exists") from None
+    await db.refresh(record)
+    audit.info("account_created actor=%s user_id=%s role=%s", admin.id, record.id, record.role)
+    return record
 
 @router.post("/login", response_model=Token)
-async def login(
-    request: Request,
-    db: AsyncSession = Depends(database.get_db)
-):
-    content_type = request.headers.get("content-type", "")
-    username = None
-    password = None
-
-    if "application/json" in content_type:
-        try:
-            body = await request.json()
-            username = body.get("username")
-            password = body.get("password")
-        except Exception:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid JSON payload"
-            )
-    else:
-        try:
-            form = await request.form()
-            username = form.get("username")
-            password = form.get("password")
-        except Exception:
-            pass
-
-    if not username or not password:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Username and password are required"
-        )
-
-    # Authenticate user
-    query = select(User).where(User.username == username)
-    result = await db.execute(query)
-    user = result.scalars().first()
-
-    if not user or not verify_password(password, user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password"
-        )
-
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Inactive user account"
-        )
-
-    # Create tokens
-    token_data = {"sub": user.username, "role": user.role}
-
-    access_token_expires = timedelta(minutes=settings.jwt_access_token_expires_minutes)
-    access_token = create_access_token(
-        data={"sub": user.username, "role": user.role},
-        expires_delta=access_token_expires
-    )
-
-    refresh_token = create_refresh_token(data=token_data)
-
-    return {
-        "access_token": access_token,
-        "refresh_token": refresh_token,
-        "token_type": "bearer"
-    }
-
-
-@router.post("/refresh")
-async def refresh_token(refresh_token: str):
-    try:
-        payload = jwt.decode(refresh_token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
-        username: str = payload.get("sub")
-        role: str = payload.get("role")
-
-        if username is None:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
-
-        # Create new access token
-        access_token = create_access_token(
-            data={"sub": username, "role": role}
-        )
-
-        return {"access_token": access_token, "token_type": "bearer"}
-
-    except (jwt.PyJWTError, Exception):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
-
+async def login(payload: UserLogin, db: AsyncSession = Depends(database.get_db)):
+    user = (await db.execute(select(User).where(User.username == payload.username))).scalar_one_or_none()
+    # Legacy/default password hashes are intentionally rejected; reset offline before enabling access.
+    valid_hash = user is not None and user.password_hash.startswith("$argon2id$")
+    valid = await verify_password(payload.password, user.password_hash if valid_hash else dummy_hash)
+    if not (valid_hash and valid and user.is_active and user.role in roles):
+        audit.warning("login_failed")
+        raise unauthorized()
+    # Recheck the row under a lock after the costly password verification.
+    verified_hash = user.password_hash
+    locked = (await db.execute(select(User).where(User.id == user.id).with_for_update()
+                               .execution_options(populate_existing=True))).scalar_one_or_none()
+    if not locked or not locked.is_active or locked.role not in roles or locked.password_hash != verified_hash:
+        raise unauthorized()
+    token = secrets.token_urlsafe(32)
+    await db.execute(delete(AuthSession).where(AuthSession.expires_at <= now()))
+    db.add(AuthSession(token_hash=token_hash(token), user_id=locked.id,
+                       expires_at=now() + timedelta(minutes=settings.session_minutes)))
+    await db.commit()
+    audit.info("login_success user_id=%s", locked.id)
+    return Token(access_token=token, expires_in=settings.session_minutes * 60)
 
 @router.get("/me", response_model=UserResponse)
-async def get_me(current_user: User = Depends(get_current_user)):
-    return UserResponse(
-        id=current_user.id,
-        username=current_user.username,
-        email=current_user.email,
-        role=current_user.role,
-        is_active=current_user.is_active,
-        created_at=current_user.created_at
-    )
-
+async def get_me(user: User = Depends(get_current_user)):
+    return user
 
 @router.post("/logout")
-async def logout():
-    return {"message": "Successfully logged out"}
+async def logout(row=Depends(session_user), db: AsyncSession = Depends(database.get_db)):
+    await db.execute(delete(AuthSession).where(AuthSession.token_hash == row[1].token_hash))
+    await db.commit()
+    audit.info("logout user_id=%s", row[0].id)
+    return {"message": "Signed out"}

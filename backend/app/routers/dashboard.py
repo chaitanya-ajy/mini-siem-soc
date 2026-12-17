@@ -9,7 +9,9 @@ from .. import database
 from ..models import Log, Alert, Incident
 from ..schemas import DashboardSummaryResponse, DashboardLogsTrendResponse, DashboardAlertTrendResponse, DashboardTopIPResponse
 
-router = APIRouter()
+from .auth import all_users, soc_staff, admin_only
+
+router = APIRouter(dependencies=[Depends(all_users)])
 
 
 @router.get("/summary", response_model=DashboardSummaryResponse)
@@ -117,7 +119,7 @@ async def get_alerts_trend(
     ]
 
 
-@router.get("/top-ips", response_model=List[DashboardTopIPResponse])
+@router.get("/top-ips", dependencies=[Depends(soc_staff)], response_model=List[DashboardTopIPResponse])
 async def get_top_source_ips(
     limit: int = Query(10, ge=1, le=50),
     days: int = Query(7, ge=1, le=30),

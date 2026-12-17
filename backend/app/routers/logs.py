@@ -6,12 +6,14 @@ from typing import Optional, List
 from datetime import datetime
 
 from .. import database
-from ..models import Log, User
+from ..models import Log, Alert
 from ..schemas import LogCreate, LogResponse, LogListResponse, ThreatDetectionResult
-from ..services.log_ingestion import build_log_record, normalize_severity
+from ..services.log_ingestion import normalize_severity
 from ..services.threat_detector import analyze_log, detect_threats_for_log
 
-router = APIRouter()
+from .auth import all_users, soc_staff, admin_only
+
+router = APIRouter(dependencies=[Depends(soc_staff)])
 
 
 @router.post("/", response_model=LogResponse, status_code=status.HTTP_201_CREATED)
@@ -33,8 +35,7 @@ async def create_log(log: LogCreate, db: AsyncSession = Depends(database.get_db)
     )
 
     db.add(log_record)
-    await db.commit()
-    await db.refresh(log_record)
+    await db.flush()
 
     # Run threat detection asynchronously (non-blocking)
     log_data = {
@@ -45,7 +46,13 @@ async def create_log(log: LogCreate, db: AsyncSession = Depends(database.get_db)
         'raw_log': log.raw_log,
         'dest_port': log.dest_port,
     }
-    threats = analyze_log(log_data, db)
+    log_data.update(protocol=log.protocol, source_port=log.source_port)
+    threats = await detect_threats_for_log(log_record.id, db, log_data)
+    for threat in threats:
+        db.add(Alert(title=threat["alert_title"][:255], description=threat["alert_description"],
+                     severity=threat["alert_severity"], source_log_id=log_record.id))
+    await db.commit()
+    await db.refresh(log_record)
 
     return LogResponse(
         id=log_record.id,
@@ -65,7 +72,7 @@ async def create_log(log: LogCreate, db: AsyncSession = Depends(database.get_db)
 
 @router.get("/", response_model=LogListResponse)
 async def get_logs(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     per_page: int = Query(50, ge=1, le=100),
     severity: Optional[str] = None,
     source_ip: Optional[str] = None,

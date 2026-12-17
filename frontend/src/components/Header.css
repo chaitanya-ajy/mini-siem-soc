@@ -1,6 +1,8 @@
-.header { display: flex; justify-content: space-between; align-items: center; padding: .75rem 1.5rem; background: #1a1f2e; border-bottom: 1px solid #2a3342; }
-.page-title { font-size: 1.1rem; color: #e2e8f0; font-weight: 600; }
-.header-right { display: flex; align-items: center; gap: 1rem; }
-.header-user { color: #94a3b8; font-size: .85rem; background: #22283a; padding: .3rem .7rem; border-radius: 4px; }
-.header-btn { background: #1e3a5f; border: 1px solid #38bdf8; color: #38bdf8; padding: .35rem .8rem; border-radius: 6px; font-size: .8rem; transition: all .2s; }
-.header-btn:hover { background: #38bdf8; color: #0a0f1a; }
+.header { position: sticky; top: 0; z-index: 10; display:flex; align-items:center; justify-content:space-between; gap:12px; min-height: 66px; padding: 0 30px; background: #0c121df2; backdrop-filter: blur(14px); border-bottom:1px solid var(--border); }
+.header-left,.header-right { display:flex; align-items:center; gap:12px; }
+.header-left { color: var(--muted); font-size: 13px; } .header-left strong { font-weight: 600; color:var(--text); }
+.crumb-divider { color:var(--dim); }
+.header-date { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:12px; }
+.role-pill { display:flex; align-items:center; gap:7px; border:1px solid #294a42; background:#142b28; color:var(--mint); padding:6px 10px; border-radius:7px; font-size:12px; font-weight:600; text-transform:capitalize; }
+.menu-button { display:none !important; }
+@media(max-width:760px) { .header { min-height:60px; padding:0 16px; } .menu-button { display:inline-flex !important; } .crumb-root,.crumb-divider,.header-date { display:none; } .header-left { gap:7px; } }

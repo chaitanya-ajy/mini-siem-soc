@@ -7,13 +7,21 @@ from datetime import datetime
 
 from .. import database
 from ..models import Alert, User, Log
-from ..schemas import AlertCreate, AlertResponse, AlertStatusUpdate, AlertSummaryResponse, AlertRuleCreate
+from ..schemas import AlertListResponse, AlertCreate, AlertResponse, AlertStatusUpdate, AlertSummaryResponse, AlertRuleCreate
 
-router = APIRouter()
+from .auth import all_users, soc_staff, admin_only
+
+router = APIRouter(dependencies=[Depends(soc_staff)])
 
 
 @router.post("/", response_model=AlertResponse, status_code=status.HTTP_201_CREATED)
 async def create_alert(alert: AlertCreate, db: AsyncSession = Depends(database.get_db)):
+    if alert.assigned_to is not None:
+        assignee = await db.get(User, alert.assigned_to)
+        if not assignee or not assignee.is_active or assignee.role not in ("admin", "analyst"):
+            raise HTTPException(422, "Invalid assignee")
+    if alert.source_log_id is not None and await db.get(Log, alert.source_log_id) is None:
+        raise HTTPException(422, "Invalid source log")
     db_alert = Alert(
         title=alert.title,
         description=alert.description,
@@ -40,9 +48,9 @@ async def create_alert(alert: AlertCreate, db: AsyncSession = Depends(database.g
     )
 
 
-@router.get("/", response_model=List[AlertResponse])
+@router.get("/", response_model=AlertListResponse)
 async def get_alerts(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10000),
     per_page: int = Query(50, ge=1, le=100),
     severity: Optional[str] = None,
     status: Optional[str] = None,
@@ -95,7 +103,7 @@ async def get_alerts(
             username=username
         ))
 
-    return response_alerts
+    return AlertListResponse(alerts=response_alerts, total=total, page=page, per_page=per_page)
 
 
 @router.get("/summary", response_model=AlertSummaryResponse)
@@ -180,6 +188,9 @@ async def update_alert_status(
         alert.resolved_at = None
 
     if status_update.assigned_to is not None:
+        assignee = await db.get(User, status_update.assigned_to)
+        if not assignee or not assignee.is_active or assignee.role not in ("admin", "analyst"):
+            raise HTTPException(422, "Invalid assignee")
         alert.assigned_to = status_update.assigned_to
 
     await db.commit()
